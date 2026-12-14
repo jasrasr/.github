@@ -1,0 +1,3 @@
+# Contributing
+
+Open an issue describing the proposed change or bug before substantial work. Use a focused branch and pull request; explain the change, testing and compatibility. Follow the repository's own instructions when present. Never submit secrets, production configuration or personal data. Include only assets and code you have permission to contribute. For generated distribution/template repositories, follow the README's upstream contribution instructions; direct edits may be overwritten by synchronization. Licensing is defined by the individual repository; this file does not grant a license.

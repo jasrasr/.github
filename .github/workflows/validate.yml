@@ -1,0 +1,117 @@
+name: Shared validation
+on:
+  workflow_call:
+    inputs:
+      powershell:
+        type: boolean
+        default: true
+      php:
+        type: boolean
+        default: true
+      markdown:
+        type: boolean
+        default: true
+      links:
+        type: boolean
+        default: true
+      external_links:
+        description: Also request external URLs on trusted runs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  powershell:
+    if: inputs.powershell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Parse tracked PowerShell files without executing them
+        shell: pwsh
+        run: |
+          $files = git ls-files -z -- ':(icase)*.ps1' ':(icase)*.psm1' ':(icase)*.psd1' ':!**/vendor/**' ':!**/node_modules/**'
+          if ($LASTEXITCODE) { exit 1 }
+          $failed = $false
+          foreach ($file in (($files -join "`n") -split "\x00")) {
+            if (!$file -or (Get-Item -Force -LiteralPath $file).LinkType) { continue }
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file), [ref]$null, [ref]$errors)
+            foreach ($errorRecord in $errors) {
+              Write-Output "./${file}:$($errorRecord.Extent.StartLineNumber) $($errorRecord.ErrorId)"
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
+
+  php:
+    if: inputs.php
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Lint tracked PHP files
+        shell: bash
+        run: |
+          php -n -v
+          git ls-files -z -- ':(icase)*.php' ':(icase)*.phtml' ':!**/vendor/**' ':!**/node_modules/**' |
+            while IFS= read -r -d '' file; do
+              if [[ ! -L "$file" ]]; then php -n -l "./$file"; fi
+            done
+
+  markdown:
+    if: inputs.markdown
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Markdown structure
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          npm install --ignore-scripts --no-audit --no-fund markdownlint@0.42.2
+          node --input-type=module <<'JS'
+          import { lint } from 'markdownlint/promise';
+          import { execFileSync } from 'node:child_process';
+          import { lstatSync } from 'node:fs';
+          process.chdir(process.env.GITHUB_WORKSPACE);
+          const files = execFileSync('git', ['ls-files', '-z', '--', ':(icase)*.md',
+            ':(icase)*.markdown', ':!**/node_modules/**', ':!**/vendor/**'],
+            {encoding: 'utf8'}).split('\0').filter(f => f && lstatSync(f).isFile());
+          const config = {default: false, MD001: true, MD018: true, MD019: true,
+            MD023: true, MD037: true, MD042: true, MD045: true, MD051: true};
+          const results = await lint({files, config});
+          for (const [file, issues] of Object.entries(results)) {
+            for (const issue of issues) {
+              console.error('./' + file + ':' + issue.lineNumber, issue.ruleNames[0], issue.ruleDescription);
+              process.exitCode = 1;
+            }
+          }
+          JS
+
+  links:
+    if: inputs.links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
+        with:
+          lycheeVersion: v0.24.2
+          fail: true
+          args: >-
+            --no-progress --exclude-all-private --max-retries 2
+            --exclude-path '(^|/)(vendor|node_modules|\.git)/'
+            ${{ inputs.external_links && '--timeout 20' || '--offline' }}
+            .
